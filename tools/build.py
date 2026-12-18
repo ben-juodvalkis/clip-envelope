@@ -59,9 +59,9 @@ def script(log_path):
     return core + "\n" + (SRC / "device.js").read_text().replace("%LOG_PATH%", log_path)
 
 
-def param(name, short, kind, top, initial, unit, hint, **more):
+def param(name, short, kind, low, top, initial, unit, hint, **more):
     return {"parameter_enable": 1, "varname": name, "annotation": hint, "saved_attribute_attributes": {"valueof": {
-        "parameter_longname": name, "parameter_shortname": short, "parameter_type": kind, "parameter_mmin": 0.0,
+        "parameter_longname": name, "parameter_shortname": short, "parameter_type": kind, "parameter_mmin": low,
         "parameter_mmax": top, "parameter_initial": [initial], "parameter_initial_enable": 1,
         "parameter_unitstyle": unit, "parameter_modmode": 0, **more}}}
 
@@ -93,15 +93,15 @@ def device(kind, measure_dir=None):
 
     plug_in, plug_out = p.obj("plugin~", 2, ["signal", "signal"]), p.obj("plugout~", 2, ["signal", "signal"])
 
-    def dial(name, initial, left, hint):
+    def dial(name, low, initial, left, hint):
         return p.add("live.dial", 1, ["", "float"], presentation=1, presentation_rect=[left, 50.0, 44.0, 48.0],
-                     **param(name, name, 0, 100.0, initial, 5, hint))
+                     **param(name, name, 0, low, 100.0, initial, 5, hint))
 
     if kind == "envelope" or kind == "measure":
-        for name, initial, left, hint in (
-                ("Attack", 0.0, 14.0, "How much of each note, or of the gap to the next transient, the volume takes to rise."),
-                ("Release", 50.0, 66.0, "How much of the end of each note, or of the gap to the next transient, fades to silence.")):
-            d, to = dial(name, initial, left, hint), p.obj(f"prepend {name.lower()}", 1, [""])
+        for name, low, initial, left, hint in (
+                ("Attack", 0.0, 0.0, 14.0, "How slowly each note rises: 0% is instant, 100% rises until the release starts."),
+                ("Release", 5.0, 100.0, 66.0, "How much of each note is left: 100% leaves it whole, lower fades it out sooner.")):
+            d, to = dial(name, low, initial, left, hint), p.obj(f"prepend {name.lower()}", 1, [""])
             p.wire(d, 0, to)
             p.wire(to, 0, gen)
         for ch in (0, 1):
@@ -110,7 +110,7 @@ def device(kind, measure_dir=None):
             p.wire(gen, 0, vca, 1)
             p.wire(vca, 0, plug_out, ch)
     else:
-        d = dial("Click", 50.0, 40.0, "Volume of the click on each note or transient.")
+        d = dial("Click", 0.0, 50.0, 40.0, "Volume of the click on each note or transient.")
         scale, level = p.obj("* 0.01", 2, ["float"]), p.obj("*~ 0.5", 2, ["signal"])
         p.wire(d, 0, scale)
         p.wire(scale, 0, level, 1)
@@ -121,7 +121,7 @@ def device(kind, measure_dir=None):
 
     if kind == "measure":
         t = p.add("live.toggle", 1, [""], presentation=1, presentation_rect=[54.0, 10.0, 16.0, 16.0],
-                  **param("Measure", "Measure", 2, 1, 0, 9, "Records track, click and gain.", parameter_enum=["off", "on"]))
+                  **param("Measure", "Measure", 2, 0, 1, 0, 9, "Records track, click and gain.", parameter_enum=["off", "on"]))
         both, on = p.obj("t i i", 1, ["int", "int"]), p.obj("sel 1", 2, ["bang", ""])
         path, rec = p.msg(f"open {measure_dir}/measure.wav wave"), p.obj("sfrecord~ 3", 3, ["signal"])
         p.wire(t, 0, both)

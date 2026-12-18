@@ -4,10 +4,15 @@ A Max for Live audio effect that shapes the volume of whatever Session clip is
 playing on its track, restarting on every note (MIDI clips) or transient (audio
 clips).
 
-- **Attack**: how much of the note the volume takes to rise, 0 to 100%.
-- **Release**: how much of the end of the note fades to silence, 0 to 100%.
+- **Release**: how much of each note is left. 100% leaves it whole; 50% holds it
+  for half its length and fades it out over the other half; 5%, the lowest, is
+  a short blip.
+- **Attack**: how slowly each note rises. 0% is instant; 100% rises until the
+  release starts.
 
-A transient's length is the gap to the next one. At 0% a control does nothing.
+A transient's length is the gap to the next one. Attack 0% with Release 100%
+leaves the sound alone. The volume crosses to each note's opening level in the
+5 ms before it, so changing notes doesn't click.
 
 `Clip Envelope Click Test` uses the same engine to click on every note or
 transient, for checking the timing by ear.

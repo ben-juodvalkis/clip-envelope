@@ -8,9 +8,14 @@ Param loopstart(0);
 Param loopend(4);
 Param looping(1);
 Param pre(0);                // still before the loop, on the way in from the start marker
-Param attack(0);             // percent of the segment
-Param release(0);
-History tprev(-1), wason(0), gain(1), age(1000000);
+Param attack(0);             // percent of the time before the release starts
+Param release(100);          // percent of the segment kept whole, 5 to 100; 100 leaves it alone
+History tprev(-1), wason(0), gain(1), age(1000000), lastphase(0), perms(0);
+
+// Beats per millisecond, measured off the beat phase.
+moved = in1 - lastphase;
+lastphase = in1;
+if (moved > 0 && moved < 0.01) { perms = moved * samplerate * 0.001; }
 
 beat = floor(in2 - in1 + 0.5) + in1;
 pos = beat - shift;
@@ -37,6 +42,7 @@ if (live) {
 		}
 		i = lo;
 	}
+	next = peek(segs, 0, 0);
 	if (i >= 0) {
 		start = peek(segs, i, 0);
 		stop = peek(segs, i, 1);
@@ -44,14 +50,28 @@ if (live) {
 		t = pos - start;
 		up = 1;
 		down = 1;
-		if (attack > 0) { up = clamp(t / (attack * 0.01 * size), 0, 1); }
-		if (release > 0) { down = clamp((stop - pos) / (release * 0.01 * size), 0, 1); }
+		// Whole until `keep`, then gone after as long again.
+		keep = size;
+		if (release < 100) {
+			keep = size * release * 0.01;
+			down = clamp(1 - (t - keep) / max(keep, 5 * perms), 0, 1);
+		}
+		if (attack > 0) { up = clamp(t / max(attack * 0.01 * keep, 5 * perms), 0, 1); }
 		target = min(up, down);
+		next = i < n - 1 ? peek(segs, i + 1, 0) : (looping > 0 && pre < 1 ? next + loopend - loopstart : 1000000000);
+	}
+	// Cross to the next note's opening level in the 5 ms before it starts, so
+	// nothing jumps on the note itself.
+	cross = 5 * perms;
+	if (cross > 0 && next - pos < cross) {
+		x = clamp(1 - (next - pos) / cross, 0, 1);
+		target = mix(target, attack > 0 ? 0 : 1, x * x * (3 - 2 * x));
 	}
 }
 
-// A full swing takes at least 1 ms, so jumps don't click.
-most = 1000 / samplerate;
+// A full swing takes at least 3 ms. This only bites where the next note can't be
+// seen coming: launching, stopping, or jumping to another clip.
+most = 1000 / (3 * samplerate);
 gain = gain + clamp(target - gain, -most, most);
 
 hit = live && t >= 0 && t < 0.02 && (t < tprev || tprev < 0 || wason < 1);

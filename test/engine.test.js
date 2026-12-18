@@ -19,9 +19,10 @@ function engine(segments, params) {
         const {floor, ceil, min, max, cos, exp} = Math, TWOPI = 2 * Math.PI, samplerate = ${SR};
         const clamp = (x, a, b) => Math.min(Math.max(x, a), b);
         const wrap = (x, a, b) => a + (((x - a) % (b - a)) + (b - a)) % (b - a);
+        const mix = (a, b, x) => a + (b - a) * x;
         const peek = (b, i, c) => Math.fround(b[i][c]);
         let ${locals.join(",")};
-        with (s) { ${body} }
+        ${body.replace(/\b[a-z]+\b/g, v => (v in state ? `s.${v}` : v))}
         return [out1, out2];`);
     Object.assign(state, { n: segments.length, active: 1 }, params);
     return (beat, running = 1) => {
@@ -41,7 +42,9 @@ function play(step, from, to) {
         gain.push(out.gain);
         if (out.click === 1) clicks.push(beat);
     }
-    return { clicks, at: beat => gain[Math.round((beat - from) / BEATS_PER_SAMPLE)] };
+    let steepest = 0;
+    for (let k = 1; k < gain.length; k++) steepest = Math.max(steepest, Math.abs(gain[k] - gain[k - 1]));
+    return { clicks, steepest, at: beat => gain[Math.round((beat - from) / BEATS_PER_SAMPLE)] };
 }
 
 function near(actual, expected, tolerance, what) {
@@ -58,31 +61,65 @@ test("one click per hit, on its sample, through two loops", () => {
     clicks.forEach((c, i) => near(c, expected[i], 2 * BEATS_PER_SAMPLE, `click ${i}`));
 });
 
-test("attack and release are shares of each hit's own length", () => {
-    const out = play(engine(HITS, { ...LOOP, attack: 50, release: 25 }), 1552, 1556);
-    near(out.at(1552 + 1.5), 0.5, 0.01, "halfway up the attack of the 2-beat hit");
-    near(out.at(1552 + 2.25), 1, 0.01, "between attack and release");
-    near(out.at(1552 + 2.75), 0.5, 0.01, "halfway down its release");
-    near(out.at(1552 + 0.325), 0.5, 0.01, "halfway up the attack of the 0.9-beat hit");
+const MS = 100 / 60000; // beats in a millisecond
+const FASTEST = 1 / (3 * SR / 1000) + 1e-9; // per sample: a full swing in 3 ms
+
+test("release 50%: whole for half the hit, gone by its end", () => {
+    const out = play(engine(HITS, { ...LOOP, release: 50 }), 1552, 1556);
+    const keep = 0.5; // of the 2-beat hit at beat 1
+    near(out.at(1553 + 2 * keep * 0.9), 1, 0.001, "while kept");
+    near(out.at(1553 + 2 * keep * 1.5), 0.5, 0.01, "halfway down");
+    near(out.at(1555 - 6 * MS), 0, 0.02, "at the end");
 });
 
-test("the last hit's release carries on over the loop point", () => {
-    const out = play(engine(HITS, { ...LOOP, release: 100 }), 1552, 1557);
-    near(out.at(1556.05), 0.05 / 1.1, 0.01, "just after the loop point");
+test("release 5%, the lowest: a short blip, then silence", () => {
+    const out = play(engine(HITS, { ...LOOP, release: 5 }), 1552, 1556);
+    near(out.at(1553.05), 1, 0.001, "the blip");
+    near(out.at(1553.5), 0, 0.001, "after it");
 });
 
-test("both at 0% leaves the sound alone", () => {
-    const out = play(engine(HITS, LOOP), 1552, 1556);
-    for (let i = 0; i < 400; i++) assert.strictEqual(out.at(1552 + i / 100), 1);
+test("more release always leaves more of the note, up to all of it", () => {
+    let last = 0;
+    for (const release of [5, 25, 50, 75, 99, 100]) {
+        const out = play(engine(HITS, { ...LOOP, release }), 1552, 1556);
+        let sum = 0;
+        for (let b = 0; b < 400; b++) sum += out.at(1552 + b / 100);
+        assert.ok(sum > last, `release ${release}: ${sum} after ${last}`);
+        last = sum;
+    }
+    assert.strictEqual(last, 400);
 });
 
-test("silent after a note's release, untouched after it when release is 0%", () => {
-    const notes = [[0, 1], [2, 3]];
-    near(play(engine(notes, { ...LOOP, release: 10 }), 1552, 1554).at(1553.5), 0, 0.001, "gap");
-    near(play(engine(notes, LOOP), 1552, 1554).at(1553.5), 1, 0.001, "gap");
+test("attack is a share of the part before the release", () => {
+    const whole = play(engine(HITS, { ...LOOP, attack: 50 }), 1552, 1556);
+    near(whole.at(1553.5), 0.5, 0.01, "halfway up a 50% attack on a whole 2-beat hit");
+    const short = play(engine(HITS, { ...LOOP, attack: 100, release: 5 }), 1552, 1556);
+    near(short.at(1553.1), 1, 0.01, "still reaches full volume at the shortest release");
+});
+
+test("attack 0%, release 100% leaves the sound alone, notes' tails included", () => {
+    for (const segments of [HITS, [[0, 1], [2, 3]]]) {
+        const out = play(engine(segments, LOOP), 1552, 1560);
+        for (let i = 0; i < 800; i++) assert.strictEqual(out.at(1552 + i / 100), 1);
+        assert.strictEqual(out.steepest, 0);
+    }
+});
+
+test("no jumps anywhere, at any setting, through the loop point", () => {
+    for (const attack of [0, 1, 50, 100]) for (const release of [5, 6, 50, 99, 100]) {
+        const { steepest } = play(engine(HITS, { ...LOOP, attack, release }), 1552, 1560);
+        assert.ok(steepest <= FASTEST, `attack ${attack} release ${release}: ${steepest}`);
+    }
+});
+
+test("the crossover is over by the time the next note starts", () => {
+    for (const beat of [1553, 1555, 1556.1, 1557]) {
+        near(play(engine(HITS, { ...LOOP, release: 5 }), 1552, 1558).at(beat), 1, 0.01, `full volume at ${beat}`);
+        near(play(engine(HITS, { ...LOOP, attack: 50 }), 1552, 1558).at(beat), 0, 0.01, `silent at ${beat}`);
+    }
 });
 
 test("no clip, or a stopped transport, passes sound through", () => {
-    assert.strictEqual(play(engine(HITS, { ...LOOP, release: 100, active: 0 }), 1552, 1553).at(1552.9), 1);
-    assert.strictEqual(engine(HITS, { ...LOOP, release: 100 })(1552.9, 0).gain, 1);
+    assert.strictEqual(play(engine(HITS, { ...LOOP, release: 5, active: 0 }), 1552, 1553).at(1552.9), 1);
+    assert.strictEqual(engine(HITS, { ...LOOP, release: 5 })(1552.9, 0).gain, 1);
 });
