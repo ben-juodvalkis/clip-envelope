@@ -123,3 +123,28 @@ test("no clip, or a stopped transport, passes sound through", () => {
     assert.strictEqual(play(engine(HITS, { ...LOOP, release: 5, active: 0 }), 1552, 1553).at(1552.9), 1);
     assert.strictEqual(engine(HITS, { ...LOOP, release: 5 })(1552.9, 0).gain, 1);
 });
+
+test("exponential release: same start and end as the straight one, lower between", () => {
+    const at = (curve, beat) => play(engine(HITS, { ...LOOP, release: 50, curve }), 1552, 1556).at(beat);
+    near(at(3, 1553.9), 1, 0.001, "while kept");
+    near(20 * Math.log10(at(3, 1554.5)), -14.8, 0.2, "dB halfway down");
+    near(20 * Math.log10(at(0, 1554.5)), -6, 0.1, "dB halfway down, straight");
+    near(at(3, 1555 - 6 * MS), 0, 0.01, "at the end");
+});
+
+test("exponential release: no jumps, and transparent at 100%", () => {
+    for (const attack of [0, 50, 100]) for (const release of [5, 50, 99]) {
+        const { steepest } = play(engine(HITS, { ...LOOP, attack, release, curve: 3 }), 1552, 1560);
+        assert.ok(steepest <= FASTEST, `attack ${attack} release ${release}: ${steepest}`);
+    }
+    assert.strictEqual(play(engine(HITS, { ...LOOP, curve: 3 }), 1552, 1556).steepest, 0);
+});
+
+test("rounded attack: ahead of the straight one halfway, full at the same moment", () => {
+    const at = (curve, beat) => play(engine(HITS, { ...LOOP, attack: 50, curve }), 1552, 1556).at(beat);
+    near(at(3, 1553.5), 0.68, 0.01, "halfway up");
+    near(at(0, 1553.5), 0.5, 0.01, "halfway up, straight");
+    near(at(3, 1553.98), 0.99, 0.01, "just before the top");
+    near(at(3, 1554.01), 1, 0.001, "at the top");
+    near(at(3, 1553), 0, 0.01, "silent as the note starts");
+});

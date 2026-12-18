@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the devices from src/.
 
-  python3 tools/build.py            dist/Clip Envelope.amxd and dist/Clip Envelope Click Test.amxd
+  python3 tools/build.py            dist/: Clip Envelope, Clip Envelope Exponential, Clip Envelope Click Test
   python3 tools/build.py --measure DIR   DIR/Clip Envelope Measure.amxd: its Measure switch
                                     records track / click / gain to DIR/measure.wav
 """
@@ -15,6 +15,7 @@ SRC = ROOT / "src"
 AUDIO_EFFECT = b"aaaa"
 VERSION = {"major": 9, "minor": 2, "revision": 0, "architecture": "x64", "modernui": 1}
 WIDTH = 124.0
+EXPONENTIAL = 3  # halfway: the release is 15 dB down (straight: 6), the attack at 68% (straight: 50%)
 
 
 class Patch:
@@ -39,10 +40,13 @@ class Patch:
         self.lines.append({"patchline": {"source": [src, outlet], "destination": [dst, inlet]}})
 
 
-def gen_patcher():
+def gen_patcher(curve):
     p = Patch()
+    source = (SRC / "engine.genexpr").read_text()
+    assert "Param curve(0);" in source
+    source = source.replace("Param curve(0);", f"Param curve({curve});")
     ins = [p.obj(f"in {i}", 0, [""]) for i in (1, 2, 3)]
-    code = p.add("codebox", 3, ["", ""], code=(SRC / "engine.genexpr").read_text().replace("\n", "\r\n"),
+    code = p.add("codebox", 3, ["", ""], code=source.replace("\n", "\r\n"),
                  fontface=0, fontname="<Monospaced>", fontsize=12.0)
     outs = [p.obj(f"out {i}", 1, []) for i in (1, 2)]
     for i, o in enumerate(ins):
@@ -67,12 +71,12 @@ def param(name, short, kind, low, top, initial, unit, hint, **more):
         "parameter_unitstyle": unit, "parameter_modmode": 0, **more}}}
 
 
-def device(kind, measure_dir=None):
+def device(kind, measure_dir=None, curve=0):
     p = Patch()
     js = p.add("v8.codebox", 1, ["", ""], code=script(f"{measure_dir}/log.txt" if measure_dir else ""),
                filename="none", fontface=0, fontname="<Monospaced>", fontsize=12.0,
                saved_object_attributes={"parameter_enable": 0})
-    gen = p.obj("gen~", 3, ["signal", "signal"], patcher=gen_patcher())
+    gen = p.obj("gen~", 3, ["signal", "signal"], patcher=gen_patcher(curve))
     ready, start = p.obj("live.thisdevice", 1, ["bang", "int", "int"]), p.msg("init ---segs")
     p.obj("buffer~ ---segs 200 2", 1, ["float", "bang"])
     p.wire(ready, 0, start)
@@ -155,4 +159,5 @@ if __name__ == "__main__":
     else:
         (ROOT / "dist").mkdir(exist_ok=True)
         write(ROOT / "dist" / "Clip Envelope.amxd", device("envelope"))
+        write(ROOT / "dist" / "Clip Envelope Exponential.amxd", device("envelope", curve=EXPONENTIAL))
         write(ROOT / "dist" / "Clip Envelope Click Test.amxd", device("click"))
