@@ -19,7 +19,7 @@ function run(clip, groove) {
         "live_set tracks 1 clip_slots 0 clip": { id: 4, playing_position: 1.5, looping: 1, loop_start: 0, loop_end: 4, start_marker: 0, ...clip },
         "id 5": { id: 5, ...groove },
     };
-    const out = { gen: {}, status: "", buffer: {} };
+    const out = { gen: {}, status: ["", ""], buffer: {} };
     class LiveAPI {
         constructor(p) { this.o = objects[p] || { id: 0 }; this.id = String(this.o.id); this.type = this.o.type; this.path = this.o.path || `"${p}"`; }
         get(name) { return name === "groove" ? ["id", 5] : [this.o[name]]; }
@@ -28,8 +28,8 @@ function run(clip, groove) {
     class Buffer { framecount() { return 1000; } poke(ch, i, v) { (out.buffer[i] = out.buffer[i] || [])[ch - 1] = v; } }
     class Task { constructor(fn) { this.fn = fn; } repeat() { this.fn(); } cancel() {} }
     class File { get isopen() { return false; } }
-    const outlet = (n, name, value) => { if (n === 0) out.gen[name] = value; else out.status = value; };
-    new Function("LiveAPI", "Buffer", "Task", "File", "outlet", script("Clip Envelope.amxd") + '\ninit("segs");')(LiveAPI, Buffer, Task, File, outlet);
+    const outlet = (n, name, value) => { if (n === 0) out.gen[name] = value; else out.status[n - 1] = value; };
+    new Function("LiveAPI", "Buffer", "Task", "File", "outlet", script("Clip Envelope Exponential.amxd") + '\ninit("segs");')(LiveAPI, Buffer, Task, File, outlet);
     return out;
 }
 
@@ -37,7 +37,7 @@ const NOTES = [{ start_time: 0.02, duration: 0.2, mute: 0 }, { start_time: 0.23,
 
 test("MIDI clip: finds the track, the clip and its notes", () => {
     const out = run({ is_midi_clip: 1, has_groove: 0, notes: NOTES });
-    assert.strictEqual(out.status, "2 notes");
+    assert.deepStrictEqual(out.status, ["2 notes", ""]);
     assert.deepStrictEqual([out.gen.active, out.gen.n, out.gen.shift, out.gen.loopend], [1, 2, 1552, 4]);
     assert.deepStrictEqual(out.buffer[1], [0.23, 0.23 + 0.2]);
 });
@@ -45,14 +45,14 @@ test("MIDI clip: finds the track, the clip and its notes", () => {
 test("grooved MIDI clip: the envelope starts where the groove puts the notes", () => {
     const groove = { name: "Memphis Studio + Plymouth 1 · User: Swing 16 #b1d38f91", base: 3, quantization_amount: 100, timing_amount: 53.6 };
     const out = run({ is_midi_clip: 1, has_groove: 1, notes: NOTES }, groove);
-    assert.strictEqual(out.status, "2 notes, groove");
+    assert.deepStrictEqual(out.status, ["2 notes", "groove"]);
     assert.ok(Math.abs(out.buffer[0][0]) < 1e-9);
     assert.ok(Math.abs(out.buffer[1][0] - (0.25 + 0.536 / 12)) < 1e-4);
 });
 
 test("audio clips without Warp or saved transients say so and pass sound through", () => {
     const audio = { is_midi_clip: 0, has_groove: 0, file_path: "/x.wav" };
-    for (const [warping, status] of [[0, "Turn Warp on"], [1, "No transients saved"]]) {
+    for (const [warping, status] of [[0, ["Warp", "is off"]], [1, ["No .asd", "file"]]]) {
         const out = run({ ...audio, warping });
         assert.deepStrictEqual([out.status, out.gen.active], [status, 0]);
     }

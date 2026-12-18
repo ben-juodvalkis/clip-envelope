@@ -14,9 +14,8 @@ A transient's length is the gap to the next one. Attack 0% with Release 100%
 leaves the sound alone. The volume crosses to each note's opening level in the
 5 ms before it, so changing notes doesn't click.
 
-`Clip Envelope Exponential` is the same device with analog-style curves instead of
-straight lines: the attack rises fast and rounds off near the top, the release
-falls fast and tails off.
+The curves are analog-style: the attack rises fast and rounds off near the top, the
+release falls fast and tails off.
 
 `Clip Envelope Click Test` uses the same engine to click on every note or
 transient, for checking the timing by ear.
@@ -33,7 +32,7 @@ A clip's groove moves the envelope with it: quantize, timing and the global groo
 amount. Live's API doesn't share a groove's pattern, so the device carries a table
 of every Core Library and User Library groove and finds the clip's by name. After
 saving a new groove, run `python3 tools/grooves.py` and rebuild. A groove it can't
-find shows as "unknown groove" and is only quantized. Random isn't followed.
+find shows as "groove ?" and is only quantized. Random isn't followed.
 
 ## Limits
 

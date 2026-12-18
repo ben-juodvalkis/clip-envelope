@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the devices from src/.
 
-  python3 tools/build.py            dist/: Clip Envelope, Clip Envelope Exponential, Clip Envelope Click Test
+  python3 tools/build.py            dist/: Clip Envelope Exponential and Clip Envelope Click Test
   python3 tools/build.py --measure DIR   DIR/Clip Envelope Measure.amxd: its Measure switch
                                     records track / click / gain to DIR/measure.wav
 """
@@ -14,8 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 AUDIO_EFFECT = b"aaaa"
 VERSION = {"major": 9, "minor": 2, "revision": 0, "architecture": "x64", "modernui": 1}
-WIDTH = 124.0
-EXPONENTIAL = 3  # halfway: the release is 15 dB down (straight: 6), the attack at 68% (straight: 50%)
+WIDTH = 46.0  # one dial
 
 
 class Patch:
@@ -40,13 +39,10 @@ class Patch:
         self.lines.append({"patchline": {"source": [src, outlet], "destination": [dst, inlet]}})
 
 
-def gen_patcher(curve):
+def gen_patcher():
     p = Patch()
-    source = (SRC / "engine.genexpr").read_text()
-    assert "Param curve(0);" in source
-    source = source.replace("Param curve(0);", f"Param curve({curve});")
     ins = [p.obj(f"in {i}", 0, [""]) for i in (1, 2, 3)]
-    code = p.add("codebox", 3, ["", ""], code=source.replace("\n", "\r\n"),
+    code = p.add("codebox", 3, ["", ""], code=(SRC / "engine.genexpr").read_text().replace("\n", "\r\n"),
                  fontface=0, fontname="<Monospaced>", fontsize=12.0)
     outs = [p.obj(f"out {i}", 1, []) for i in (1, 2)]
     for i, o in enumerate(ins):
@@ -71,12 +67,12 @@ def param(name, short, kind, low, top, initial, unit, hint, **more):
         "parameter_unitstyle": unit, "parameter_modmode": 0, **more}}}
 
 
-def device(kind, measure_dir=None, curve=0):
+def device(kind, measure_dir=None):
     p = Patch()
-    js = p.add("v8.codebox", 1, ["", ""], code=script(f"{measure_dir}/log.txt" if measure_dir else ""),
+    js = p.add("v8.codebox", 1, ["", "", ""], code=script(f"{measure_dir}/log.txt" if measure_dir else ""),
                filename="none", fontface=0, fontname="<Monospaced>", fontsize=12.0,
                saved_object_attributes={"parameter_enable": 0})
-    gen = p.obj("gen~", 3, ["signal", "signal"], patcher=gen_patcher(curve))
+    gen = p.obj("gen~", 3, ["signal", "signal"], patcher=gen_patcher())
     ready, start = p.obj("live.thisdevice", 1, ["bang", "int", "int"]), p.msg("init ---segs")
     p.obj("buffer~ ---segs 200 2", 1, ["float", "bang"])
     p.wire(ready, 0, start)
@@ -92,21 +88,22 @@ def device(kind, measure_dir=None, curve=0):
     p.wire(sync, 0, running)
     p.wire(running, 0, gen, 2)
 
-    line = p.add("live.comment", 1, [], text="No clip playing", fontsize=9.5, textjustification=1,
-                 presentation=1, presentation_rect=[2.0, 146.0, WIDTH - 4, 18.0])
-    p.wire(js, 1, line)
+    for outlet, top, text in ((1, 137.0, "No clip"), (2, 149.0, "")):
+        line = p.add("live.comment", 1, [], text=text, fontsize=8.5, textjustification=1,
+                     presentation=1, presentation_rect=[0.0, top, WIDTH, 16.0])
+        p.wire(js, outlet, line)
 
     plug_in, plug_out = p.obj("plugin~", 2, ["signal", "signal"]), p.obj("plugout~", 2, ["signal", "signal"])
 
-    def dial(name, low, initial, left, hint):
-        return p.add("live.dial", 1, ["", "float"], presentation=1, presentation_rect=[left, 50.0, 44.0, 48.0],
+    def dial(name, low, initial, top, hint):
+        return p.add("live.dial", 1, ["", "float"], presentation=1, presentation_rect=[1.0, top, 44.0, 48.0],
                      **param(name, name, 0, low, 100.0, initial, 5, hint))
 
     if kind == "envelope" or kind == "measure":
-        for name, low, initial, left, hint in (
-                ("Attack", 0.0, 0.0, 14.0, "How slowly each note rises: 0% is instant, 100% rises until the release starts."),
-                ("Release", 5.0, 100.0, 66.0, "How much of each note is left: 100% leaves it whole, lower fades it out sooner.")):
-            d, to = dial(name, low, initial, left, hint), p.obj(f"prepend {name.lower()}", 1, [""])
+        for name, low, initial, top, hint in (
+                ("Attack", 0.0, 0.0, 18.0, "How slowly each note rises: 0% is instant, 100% rises until the release starts."),
+                ("Release", 5.0, 100.0, 78.0, "How much of each note is left: 100% leaves it whole, lower fades it out sooner.")):
+            d, to = dial(name, low, initial, top, hint), p.obj(f"prepend {name.lower()}", 1, [""])
             p.wire(d, 0, to)
             p.wire(to, 0, gen)
         for ch in (0, 1):
@@ -115,7 +112,7 @@ def device(kind, measure_dir=None, curve=0):
             p.wire(gen, 0, vca, 1)
             p.wire(vca, 0, plug_out, ch)
     else:
-        d = dial("Click", 0.0, 50.0, 40.0, "Volume of the click on each note or transient.")
+        d = dial("Click", 0.0, 50.0, 48.0, "Volume of the click on each note or transient.")
         scale, level = p.obj("* 0.01", 2, ["float"]), p.obj("*~ 0.5", 2, ["signal"])
         p.wire(d, 0, scale)
         p.wire(scale, 0, level, 1)
@@ -125,7 +122,7 @@ def device(kind, measure_dir=None, curve=0):
             p.wire(level, 0, plug_out, ch)
 
     if kind == "measure":
-        t = p.add("live.toggle", 1, [""], presentation=1, presentation_rect=[54.0, 10.0, 16.0, 16.0],
+        t = p.add("live.toggle", 1, [""], presentation=1, presentation_rect=[16.0, 2.0, 14.0, 14.0],
                   **param("Measure", "Measure", 2, 0, 1, 0, 9, "Records track, click and gain.", parameter_enum=["off", "on"]))
         both, on = p.obj("t i i", 1, ["int", "int"]), p.obj("sel 1", 2, ["bang", ""])
         path, rec = p.msg(f"open {measure_dir}/measure.wav wave"), p.obj("sfrecord~ 3", 3, ["signal"])
@@ -158,6 +155,5 @@ if __name__ == "__main__":
         write(out / "Clip Envelope Measure.amxd", device("measure", out))
     else:
         (ROOT / "dist").mkdir(exist_ok=True)
-        write(ROOT / "dist" / "Clip Envelope.amxd", device("envelope"))
-        write(ROOT / "dist" / "Clip Envelope Exponential.amxd", device("envelope", curve=EXPONENTIAL))
+        write(ROOT / "dist" / "Clip Envelope Exponential.amxd", device("envelope"))
         write(ROOT / "dist" / "Clip Envelope Click Test.amxd", device("click"))

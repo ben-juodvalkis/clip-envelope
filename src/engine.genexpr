@@ -10,7 +10,6 @@ Param looping(1);
 Param pre(0);                // still before the loop, on the way in from the start marker
 Param attack(0);             // percent of the time before the release starts
 Param release(100);          // percent of the segment kept whole, 5 to 100; 100 leaves it alone
-Param curve(0);              // 0 for straight lines; higher bends both, the release twice as much
 History tprev(-1), wason(0), gain(1), age(1000000), lastphase(0), perms(0);
 
 // Beats per millisecond, measured off the beat phase.
@@ -56,13 +55,13 @@ if (live) {
 		if (release < 100) {
 			keep = size * release * 0.01;
 			down = clamp(1 - (t - keep) / max(keep, 5 * perms), 0, 1);
-			// Exponential, bent to reach silence exactly where the straight one does.
-			if (curve > 0) { down = (exp(curve * (down - 1)) - exp(-curve)) / (1 - exp(-curve)); }
+			// Exponential, 15 dB down halfway, bent to reach silence on time.
+			down = (exp(3 * (down - 1)) - exp(-3)) / (1 - exp(-3));
 		}
 		if (attack > 0) {
 			up = clamp(t / max(attack * 0.01 * keep, 5 * perms), 0, 1);
 			// Like an analog attack: charging past full, cut off when it gets there.
-			if (curve > 0) { up = (1 - exp(-0.5 * curve * up)) / (1 - exp(-0.5 * curve)); }
+			up = (1 - exp(-1.5 * up)) / (1 - exp(-1.5));
 		}
 		target = min(up, down);
 		next = i < n - 1 ? peek(segs, i + 1, 0) : (looping > 0 && pre < 1 ? next + loopend - loopstart : 1000000000);

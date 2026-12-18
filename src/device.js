@@ -1,9 +1,9 @@
 // The Live side: follows the clip playing on this track, works out its
 // segments, and keeps the engine's song-to-clip offset right.
-// Outlet 0: messages for gen~. Outlet 1: the status line.
+// Outlet 0: messages for gen~. Outlets 1 and 2: the two status lines.
 
 inlets = 1;
-outlets = 2;
+outlets = 3;
 
 const POLL_MS = 30;
 const REREAD_POLLS = 30; // about a second: picks up edited notes and a late .asd
@@ -48,10 +48,13 @@ function send(name, value) {
     outlet(0, name, value);
 }
 
-function status(text) {
+// The device is one dial wide: about nine characters a line.
+function status(top, bottom) {
+    const text = top + " " + bottom;
     if (sent.status === text) return;
     sent.status = text;
-    outlet(1, "set", text);
+    outlet(1, "set", top);
+    outlet(2, "set", bottom);
     if (LOG_PATH[0] === "/") {
         const f = new File(LOG_PATH, "readwrite");
         f.position = f.eof;
@@ -65,7 +68,8 @@ function tick() {
         follow();
     } catch (e) {
         send("active", 0);
-        status("Error: " + e.message);
+        if (sent.status !== "Error see Max") post("Clip Envelope: " + e.message + "\n");
+        status("Error", "see Max");
     }
 }
 
@@ -78,7 +82,7 @@ function follow() {
     }
     if (!clip || Number(clip.id) === 0) {
         send("active", 0);
-        status("No clip playing");
+        status("No clip", "");
         return;
     }
 
@@ -120,18 +124,23 @@ function readGroove() {
 function load(region, pre) {
     let segments = [];
     let label = "";
+    let note = "";
     const groove = readGroove();
-    const note = !groove ? "" : groove.pattern || groove.timing === 0 ? ", groove" : ", unknown groove";
+    if (groove) note = groove.pattern || groove.timing === 0 ? "groove" : "groove ?";
     if (num(clip, "is_midi_clip") === 1) {
         const reply = clip.call("get_notes_extended", 0, 128, region.start, region.end - region.start);
         const notes = asObject(reply).notes.filter(n => !n.mute);
         segments = segmentsFromNotes(groove ? grooveNotes(notes, groove, region) : notes, region);
-        label = segments.length + " notes" + note;
+        label = segments.length + " notes";
     } else if (num(clip, "warping") !== 1) {
-        label = "Turn Warp on";
+        label = "Warp";
+        note = "is off";
     } else {
         const found = readHits(String(clip.get("file_path")));
-        if (!found) label = "No transients saved";
+        if (!found) {
+            label = "No .asd";
+            note = "file";
+        }
         else {
             const rate = num(clip, "sample_rate");
             const markers = asObject(clip.get("warp_markers")).warp_markers;
@@ -139,11 +148,11 @@ function load(region, pre) {
             const beats = groove ? grooveHits(placed, groove) : placed.map(h => h.beat);
             // On the way in, the last hit hands over to the loop, so it isn't wrapped.
             segments = segmentsFromHits(beats, { start: region.start, end: region.end, looping: region.looping && !pre });
-            label = segments.length + " transients" + note;
+            label = segments.length + " hits";
         }
     }
     write(segments);
-    status(label);
+    status(label, note);
 }
 
 function asObject(reply) {
