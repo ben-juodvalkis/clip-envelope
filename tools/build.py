@@ -56,7 +56,8 @@ def gen_patcher():
 def script(log_path):
     core = (SRC / "core.js").read_text()
     core = core[:core.index('if (typeof module')]
-    return core + "\n" + (SRC / "device.js").read_text().replace("%LOG_PATH%", log_path)
+    grooves = "const GROOVES = " + (SRC / "grooves.json").read_text().strip() + ";\n"
+    return core + "\n" + grooves + (SRC / "device.js").read_text().replace("%LOG_PATH%", log_path)
 
 
 def param(name, short, kind, low, top, initial, unit, hint, **more):

@@ -104,13 +104,29 @@ function follow() {
     send("active", sent.n > 0 ? 1 : 0);
 }
 
+// The playing clip's groove for core.js, or null. Live shares the grid and the
+// amounts; the pattern is looked up by name in GROOVES (tools/grooves.py).
+function readGroove() {
+    if (num(clip, "has_groove") !== 1) return null;
+    const api = new LiveAPI("id " + [].concat(clip.get("groove")).pop());
+    return {
+        grid: GROOVE_GRIDS[num(api, "base")],
+        quantize: num(api, "quantization_amount") / 100,
+        timing: num(api, "timing_amount") / 100 * num(song, "groove_amount"),
+        pattern: groovePattern([].concat(api.get("name")).join(" "), GROOVES),
+    };
+}
+
 function load(region, pre) {
     let segments = [];
     let label = "";
+    const groove = readGroove();
+    const note = !groove ? "" : groove.pattern || groove.timing === 0 ? ", groove" : ", unknown groove";
     if (num(clip, "is_midi_clip") === 1) {
         const reply = clip.call("get_notes_extended", 0, 128, region.start, region.end - region.start);
-        segments = segmentsFromNotes(asObject(reply).notes, region);
-        label = segments.length + " notes";
+        const notes = asObject(reply).notes.filter(n => !n.mute);
+        segments = segmentsFromNotes(groove ? grooveNotes(notes, groove, region) : notes, region);
+        label = segments.length + " notes" + note;
     } else if (num(clip, "warping") !== 1) {
         label = "Turn Warp on";
     } else {
@@ -119,10 +135,11 @@ function load(region, pre) {
         else {
             const rate = num(clip, "sample_rate");
             const markers = asObject(clip.get("warp_markers")).warp_markers;
-            const beats = found.map(h => secondsToBeats(markers, h.pos / rate));
+            const placed = found.map(h => ({ beat: secondsToBeats(markers, h.pos / rate), strength: h.strength }));
+            const beats = groove ? grooveHits(placed, groove) : placed.map(h => h.beat);
             // On the way in, the last hit hands over to the loop, so it isn't wrapped.
             segments = segmentsFromHits(beats, { start: region.start, end: region.end, looping: region.looping && !pre });
-            label = segments.length + " transients";
+            label = segments.length + " transients" + note;
         }
     }
     write(segments);

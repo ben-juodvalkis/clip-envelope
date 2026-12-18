@@ -23,6 +23,14 @@ Live's API doesn't offer them, so the device reads the `.asd` analysis file Live
 saves beside the sample (layout in `src/core.js`). It is undocumented, so a Live
 update could break it.
 
+## Grooves
+
+A clip's groove moves the envelope with it: quantize, timing and the global groove
+amount. Live's API doesn't share a groove's pattern, so the device carries a table
+of every Core Library and User Library groove and finds the clip's by name. After
+saving a new groove, run `python3 tools/grooves.py` and rebuild. A groove it can't
+find shows as "unknown groove" and is only quantized. Random isn't followed.
+
 ## Limits
 
 - Session clips only, and audio clips need Warp on and an `.asd`. Otherwise the

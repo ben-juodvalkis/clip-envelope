@@ -70,6 +70,72 @@ function segmentsFromNotes(notes, region) {
     return out.filter(s => s[1] - s[0] > MIN_BEATS);
 }
 
+const GROOVE_GRIDS = [1, 1 / 2, 1 / 3, 1 / 4, 1 / 6, 1 / 8]; // Live's Groove.Base, in beats
+
+// The pattern for a groove in Live's pool, or null when its name doesn't lead to
+// a file. Vamp names the grooves it claims "<clip> · <file> #<hash>", its spares
+// "unassigned-1 · <file>", and puts "User: " before a User Library file.
+function groovePattern(name, table) {
+    const vamp = name.match(/ · (.*?)(?: #[0-9a-f]+)?$/);
+    let file = vamp ? vamp[1] : name;
+    const user = file.startsWith("User: ");
+    if (user) file = file.slice(6);
+    return (user ? null : table.core[file]) || table.user[file] || null;
+}
+
+// Where Live plays a clip beat under a groove {grid, quantize, timing, pattern},
+// amounts 0 to 1: Quantize pulls it to the grid, then Timing adds the pattern's
+// lateness at that grid step. Random can't be known ahead, so it is left out.
+function grooveBeat(beat, groove) {
+    const step = Math.round(beat / groove.grid) * groove.grid;
+    let late = 0;
+    if (groove.pattern) {
+        const length = groove.pattern[0];
+        let nearest = groove.grid / 2;
+        for (const start of groove.pattern.slice(1)) {
+            let gap = (start - step) % length;
+            if (gap > length / 2) gap -= length;
+            if (gap < -length / 2) gap += length;
+            if (Math.abs(gap) < nearest) { nearest = Math.abs(gap); late = gap; }
+        }
+    }
+    return beat + groove.quantize * (step - beat) + groove.timing * late;
+}
+
+// Keeps a moved beat inside its loop.
+function foldBeat(beat, region) {
+    if (!region.looping) return beat;
+    const length = region.end - region.start;
+    return region.start + (((beat - region.start) % length) + length) % length;
+}
+
+function grooveNotes(notes, groove, region) {
+    return notes
+        .filter(n => n.start_time >= region.start && n.start_time < region.end)
+        .map(n => Object.assign({}, n, { start_time: foldBeat(grooveBeat(n.start_time, groove), region) }));
+}
+
+// Audio: the strongest hit near each grid line is the one that moves to the
+// groove; the hits between are carried along in proportion.
+function grooveHits(hits, groove) {
+    const lead = new Map();
+    for (const h of hits) {
+        const step = Math.round(h.beat / groove.grid);
+        if (!lead.has(step) || h.strength > lead.get(step).strength) lead.set(step, h);
+    }
+    const from = [...lead.values()].sort((a, b) => a.beat - b.beat);
+    const moved = from.map(h => grooveBeat(h.beat, groove) - h.beat);
+    return hits.map(h => {
+        let i = 0;
+        while (i < from.length - 1 && from[i + 1].beat <= h.beat) i++;
+        const a = from[i], b = from[i + 1];
+        const x = b && h.beat > a.beat ? (h.beat - a.beat) / (b.beat - a.beat) : 0;
+        return h.beat + moved[i] + (b ? x * (moved[i + 1] - moved[i]) : 0);
+    });
+}
+
 if (typeof module !== "undefined") {
-    module.exports = { parseAsd, secondsToBeats, segmentsFromHits, segmentsFromNotes };
+    module.exports = {
+        parseAsd, secondsToBeats, segmentsFromHits, segmentsFromNotes, groovePattern, grooveBeat, grooveNotes, grooveHits, GROOVE_GRIDS,
+    };
 }
