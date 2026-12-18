@@ -1,0 +1,36 @@
+# Clip Envelope
+
+A Max for Live audio effect that shapes the volume of whatever Session clip is
+playing on its track, restarting on every note (MIDI clips) or transient (audio
+clips).
+
+- **Attack**: how much of the note the volume takes to rise, 0 to 100%.
+- **Release**: how much of the end of the note fades to silence, 0 to 100%.
+
+A transient's length is the gap to the next one. At 0% a control does nothing.
+
+`Clip Envelope Click Test` uses the same engine to click on every note or
+transient, for checking the timing by ear.
+
+## Where the transients come from
+
+Live's API doesn't offer them, so the device reads the `.asd` analysis file Live
+saves beside the sample (layout in `src/core.js`). It is undocumented, so a Live
+update could break it.
+
+## Limits
+
+- Session clips only, and audio clips need Warp on and an `.asd`. Otherwise the
+  sound passes through and the device says why.
+- It finds a launched clip within about 30 ms, so a hit right on the launch can
+  be missed the first time round.
+
+## Build and test
+
+    node --test
+    python3 tools/build.py
+
+`src/core.js` is the file reading and beat maths, `src/engine.genexpr` the
+per-sample envelope, `src/device.js` the part that talks to Live.
+`tools/build.py --measure DIR` builds a device that records the track, the click
+and the gain to one file.

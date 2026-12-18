@@ -1,0 +1,63 @@
+// The envelope, per sample. in1: plugphasor~ (beat phase), in2: plugsync~ beat
+// count (control rate), in3: transport running. out1: gain, out2: test click.
+Buffer segs("cenv_unset");   // channel 1 segment start, channel 2 end, in clip beats
+Param n(0);                  // segments in the buffer
+Param active(0);             // a clip is playing and has segments
+Param shift(0);              // song beat minus clip beat
+Param loopstart(0);
+Param loopend(4);
+Param looping(1);
+Param pre(0);                // still before the loop, on the way in from the start marker
+Param attack(0);             // percent of the segment
+Param release(0);
+History tprev(-1), wason(0), gain(1), age(1000000);
+
+beat = floor(in2 - in1 + 0.5) + in1;
+pos = beat - shift;
+if (looping > 0 && (pos >= loopend || (pos < loopstart && pre < 1))) {
+	pos = wrap(pos, loopstart, loopend);
+}
+live = active > 0 && in3 > 0 && n > 0;
+target = 1;
+t = -1;
+if (live) {
+	i = -1;
+	if (pos < peek(segs, 0, 0)) {
+		// Before the first hit of a loop, the last one is still sounding.
+		if (looping > 0 && pre < 1) {
+			pos = pos + loopend - loopstart;
+			i = n - 1;
+		}
+	} else {
+		lo = 0;
+		hi = n - 1;
+		while (lo < hi) {
+			mid = ceil((lo + hi) / 2);
+			if (peek(segs, mid, 0) <= pos) { lo = mid; } else { hi = mid - 1; }
+		}
+		i = lo;
+	}
+	if (i >= 0) {
+		start = peek(segs, i, 0);
+		stop = peek(segs, i, 1);
+		size = max(stop - start, 0.000001);
+		t = pos - start;
+		up = 1;
+		down = 1;
+		if (attack > 0) { up = clamp(t / (attack * 0.01 * size), 0, 1); }
+		if (release > 0) { down = clamp((stop - pos) / (release * 0.01 * size), 0, 1); }
+		target = min(up, down);
+	}
+}
+
+// A full swing takes at least 1 ms, so jumps don't click.
+most = 1000 / samplerate;
+gain = gain + clamp(target - gain, -most, most);
+
+hit = live && t >= 0 && t < 0.02 && (t < tprev || tprev < 0 || wason < 1);
+age = hit ? 0 : min(age + 1, 1000000);
+click = age < samplerate * 0.03 ? cos(TWOPI * 1500 * age / samplerate) * exp(-age / (samplerate * 0.004)) : 0;
+tprev = t;
+wason = live;
+out1 = gain;
+out2 = click;
